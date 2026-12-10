@@ -100,6 +100,38 @@ export default function NewSessionPage() {
   // Cách tính điểm Đúng/Sai: false = mặc định mỗi ý đúng 0,25đ;
   // true = "chấm theo mẫu bộ" (thang Bộ theo số ý đúng).
   const [p2BoMode, setP2BoMode] = useState(false);
+  // Điểm mỗi câu theo phần (giữ dạng chữ để gõ "0,5") — bấm áp dụng là
+  // đặt cho mọi câu của phần đó, vd đề 20 câu thang 10 đặt Phần I = 0,5.
+  const [partPoints, setPartPoints] = useState<Record<"P1" | "P2" | "P3", string>>({
+    P1: "0,25",
+    P2: "0,25",
+    P3: "0,5",
+  });
+
+  function syncPartPoints(key: AnswerKey) {
+    setPartPoints((prev) => {
+      const next = { ...prev };
+      for (const part of ["P1", "P2", "P3"] as const) {
+        const first = key.questions.find((q) => q.part === part);
+        if (first) next[part] = String(first.points).replace(".", ",");
+      }
+      return next;
+    });
+  }
+
+  function applyPartPoints(part: "P1" | "P2" | "P3") {
+    if (!answerKey) return;
+    const v = parseFloat(partPoints[part].replace(",", "."));
+    if (!Number.isFinite(v) || v <= 0 || v > 10) {
+      setError(`Điểm mỗi câu ${part} phải lớn hơn 0 và không quá 10.`);
+      return;
+    }
+    setError("");
+    setAnswerKey({
+      ...answerKey,
+      questions: answerKey.questions.map((q) => (q.part === part ? { ...q, points: Math.round(v * 100) / 100 } : q)),
+    });
+  }
   const essayTotal = useMemo(
     () => essaySteps.reduce((a, s) => a + (parseFloat(s.points.replace(",", ".")) || 0), 0),
     [essaySteps]
@@ -132,6 +164,7 @@ export default function NewSessionPage() {
         return;
       }
       setAnswerKey(data.answerKey as AnswerKey);
+      syncPartPoints(data.answerKey as AnswerKey);
       setWarnings((data.warnings ?? []) as Warning[]);
       // File tải lên: mặc định Đúng/Sai 0,25đ/ý (GV tick "mẫu bộ" nếu muốn thang Bộ).
       setP2BoMode(false);
@@ -159,7 +192,9 @@ export default function NewSessionPage() {
 
   function loadTemplate() {
     const codeList = codes.length > 0 ? codes : ["101"];
-    setAnswerKey(graduationTemplate(codeList));
+    const tpl = graduationTemplate(codeList);
+    setAnswerKey(tpl);
+    syncPartPoints(tpl);
     // Mẫu đề thi tốt nghiệp: Đúng/Sai chấm theo thang Bộ.
     setP2BoMode(true);
     stopBaremPoll();
@@ -332,9 +367,50 @@ export default function NewSessionPage() {
                 </span>
               </label>
             )}
+            <p className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
+              Tổng điểm tối đa trắc nghiệm:{" "}
+              <b>
+                {Number(
+                  answerKey.questions
+                    .filter((q) => q.part !== "P2" || !p2BoMode)
+                    .reduce((a, q) => a + (q.points || 0), 0)
+                    .toFixed(2)
+                )}
+                đ
+              </b>
+              {p2BoMode && answerKey.questions.some((q) => q.part === "P2")
+                ? " (chưa gồm Phần II chấm theo thang Bộ: tối đa 1,0đ/câu Đúng/Sai)"
+                : ""}
+              {" · "}Tự luận: <b>{Number(essayTotal.toFixed(2))}đ</b>
+            </p>
             {grouped.map((g) => (
               <div key={g.part} className="mt-4">
-                <h3 className="text-sm font-bold text-teal-800">{PART_LABEL[g.part]}</h3>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-bold text-teal-800">{PART_LABEL[g.part]}</h3>
+                  <span className="text-xs text-slate-500">
+                    ({g.rows.length} {g.part === "P2" ? "ý" : "câu"} · tối đa{" "}
+                    {Number(g.rows.reduce((a, x) => a + (x.q.points || 0), 0).toFixed(2))}đ)
+                  </span>
+                  {(g.part === "P1" || g.part === "P2" || g.part === "P3") && (
+                    <span className="ml-auto flex items-center gap-1 text-xs text-slate-600">
+                      Điểm mỗi {g.part === "P2" ? "ý" : "câu"}:
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={partPoints[g.part]}
+                        onChange={(e) => setPartPoints((prev) => ({ ...prev, [g.part]: e.target.value }))}
+                        className="w-16 rounded border border-slate-300 px-2 py-1 text-center text-sm"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => applyPartPoints(g.part as "P1" | "P2" | "P3")}
+                        className="rounded-lg border border-teal-700 px-2 py-1 font-semibold text-teal-800 hover:bg-teal-50"
+                      >
+                        Áp dụng cho cả phần
+                      </button>
+                    </span>
+                  )}
+                </div>
                 <div className="mt-2 overflow-x-auto">
                   <table className="w-full border-collapse text-sm">
                     <thead>

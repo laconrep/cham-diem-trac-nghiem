@@ -227,19 +227,84 @@ export default function SessionWorkbench({
   // ---------- Barem tự luận đã lưu (để GV kiểm chứng đã nạp được) ----------
   const [essayBarem, setEssayBarem] = useState<{ content: string; points: number }[]>([]);
   const [criteriaLoaded, setCriteriaLoaded] = useState(false);
+  // Điểm mỗi câu trắc nghiệm theo phần (để GV chỉnh, vd 20 câu thang 10 → 0,5đ/câu).
+  const [mcqSummary, setMcqSummary] = useState<
+    Array<{ part: "P1" | "P2" | "P3"; count: number; pointsEach: number; total: number }>
+  >([]);
+  const [mcqDraft, setMcqDraft] = useState<Record<string, string>>({});
+  const [savingMcq, setSavingMcq] = useState(false);
+  const [mcqMsg, setMcqMsg] = useState("");
 
   useEffect(() => {
     fetch(`/api/sessions/${sessionId}`, { cache: "no-store" })
       .then((r) => r.json())
       .then((d) => {
         const key = (d?.session?.answer_key ?? d?.session?.criteria) as
-          | { essayBarem?: { content: string; points: number }[] }
+          | {
+              essayBarem?: { content: string; points: number }[];
+              questions?: Array<{ part: string; points: number }>;
+            }
           | null;
         setEssayBarem(key?.essayBarem ?? []);
+        const summary = (["P1", "P2", "P3"] as const)
+          .map((part) => {
+            const rows = (key?.questions ?? []).filter((q) => q.part === part);
+            return {
+              part,
+              count: rows.length,
+              pointsEach: rows[0]?.points ?? 0,
+              total: Math.round(rows.reduce((a, q) => a + (q.points || 0), 0) * 100) / 100,
+            };
+          })
+          .filter((s) => s.count > 0);
+        setMcqSummary(summary);
+        setMcqDraft(Object.fromEntries(summary.map((s) => [s.part, String(s.pointsEach).replace(".", ",")])));
         setCriteriaLoaded(true);
       })
       .catch(() => setCriteriaLoaded(true));
   }, [sessionId]);
+
+  async function saveMcqPoints() {
+    const mcqPoints: Record<string, number> = {};
+    for (const s of mcqSummary) {
+      const v = parseFloat((mcqDraft[s.part] ?? "").replace(",", "."));
+      if (!Number.isFinite(v) || v <= 0 || v > 10) {
+        setMcqMsg(`Điểm mỗi câu ${s.part} phải lớn hơn 0 và không quá 10.`);
+        return;
+      }
+      if (v !== s.pointsEach) mcqPoints[s.part] = Math.round(v * 100) / 100;
+    }
+    if (Object.keys(mcqPoints).length === 0) {
+      setMcqMsg("Điểm chưa thay đổi.");
+      return;
+    }
+    setSavingMcq(true);
+    setMcqMsg("");
+    try {
+      const res = await fetch(`/api/sessions/${sessionId}/barem`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mcqPoints }),
+      });
+      const data = await res.json();
+      if (!data.ok) {
+        setMcqMsg(data.error ?? "Không lưu được điểm trắc nghiệm.");
+        return;
+      }
+      setMcqSummary((prev) =>
+        prev.map((s) =>
+          mcqPoints[s.part] !== undefined
+            ? { ...s, pointsEach: mcqPoints[s.part], total: Math.round(s.count * mcqPoints[s.part] * 100) / 100 }
+            : s
+        )
+      );
+      setMcqMsg("Đã lưu điểm mới. Bấm “Chấm lại trắc nghiệm” ở khung dưới để áp cho các bài đã chấm (điểm sẽ được sửa khi chấm xong).");
+    } catch {
+      setMcqMsg("Không lưu được điểm trắc nghiệm. Thử lại.");
+    } finally {
+      setSavingMcq(false);
+    }
+  }
 
   // ---------- Sửa barem sau khi đã duyệt/lưu phiên ----------
   // Điểm các bài đã chấm giữ nguyên; sửa xong bấm "Chấm lại tự luận" để áp barem mới.
@@ -470,6 +535,44 @@ export default function SessionWorkbench({
           {notice && <p className="mt-2 text-sm text-slate-700">{notice}</p>}
         </div>
       </section>
+
+      {/* ===== Điểm mỗi câu trắc nghiệm ===== */}
+      {criteriaLoaded && mcqSummary.length > 0 && (
+        <section className="rounded-lg border border-slate-200 bg-white p-4">
+          <h2 className="text-base font-bold">Điểm mỗi câu trắc nghiệm</h2>
+          <p className="mt-1 text-sm text-slate-600">
+            Tổng điểm tối đa trắc nghiệm:{" "}
+            <b>{Number(mcqSummary.reduce((a, s) => a + s.total, 0).toFixed(2))}đ</b>. Chỉnh điểm
+            rồi lưu — bài chấm sau đó tự tính theo điểm mới; bài đã chấm bấm “Chấm lại trắc
+            nghiệm” để áp.
+          </p>
+          <div className="mt-2 flex flex-wrap items-end gap-3">
+            {mcqSummary.map((s) => (
+              <label key={s.part} className="text-sm">
+                <span className="block text-xs font-semibold text-slate-600">
+                  {s.part === "P1" ? "Phần I — ABCD" : s.part === "P2" ? "Phần II — Đúng/Sai (mỗi ý)" : "Phần III — Trả lời ngắn"} ({s.count} {s.part === "P2" ? "ý" : "câu"} · tối đa {s.total}đ)
+                </span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={mcqDraft[s.part] ?? ""}
+                  onChange={(e) => setMcqDraft((prev) => ({ ...prev, [s.part]: e.target.value }))}
+                  className="mt-1 w-24 rounded-lg border border-slate-300 px-2 py-2 text-center text-sm"
+                />
+              </label>
+            ))}
+            <button
+              type="button"
+              onClick={() => void saveMcqPoints()}
+              disabled={savingMcq}
+              className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+            >
+              {savingMcq ? "Đang lưu…" : "Lưu điểm"}
+            </button>
+          </div>
+          {mcqMsg && <p className="mt-2 text-sm text-slate-700">{mcqMsg}</p>}
+        </section>
+      )}
 
       {/* ===== Barem tự luận đã lưu ===== */}
       <section className="rounded-lg border border-slate-200 bg-white p-4">

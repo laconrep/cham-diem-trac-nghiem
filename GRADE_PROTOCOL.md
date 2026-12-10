@@ -160,5 +160,19 @@ Với MỖI bài nộp được giao:
   nguyên phần không chấm lại, tính lại tổng điểm, và đưa bài về
   `approved=false` (chờ GV duyệt lại). Bài lỗi trong job chấm lại từng
   phần: app giữ nguyên kết quả cũ, không ghi dòng lỗi đè điểm cũ.
+- **Cấu trúc submit_result BẮT BUỘC lồng trong `result`** (bài học
+  29/11/2026, job 8638c228: gửi phẳng `essaySteps`/`scoreEssay` ở cấp
+  arguments → app vẫn trả ok:true nhưng ghi score_essay=0, essay_steps
+  rỗng cho 40/45 bài): arguments = {jobId, submissionId, result:
+  {scoreMcq, scoreEssay, scoreTotal, perQuestion: {exam_code, items,
+  essay_steps: [{step, points, awarded, note}], errors, note}, feedback,
+  annotatedImageUrl, annotatedEssayImageUrl}}. Sau mỗi submit PHẢI GET
+  lại cdtn_grade_results kiểm score_essay + số essay_steps khớp trước
+  khi báo xong — ok:true không đủ.
+- **Quy tắc items (kiểm chứng 01/12/2026, 6 phiên chấm):**
+  - Trường `part` trong items PHẢI là "P1"/"P2"/"P3" — KHÔNG phải "1"/"2".
+  - P2: trường `correct` dùng "Đ"/"S" (an toàn; "Đúng"/"Sai" app vẫn tính đúng nhưng không dùng nữa).
+  - `points` trong items là ĐIỂM TỐI ĐA của câu (kể cả câu sai), KHÔNG phải điểm đạt — app tính điểm đạt từ `is_correct × points`. Điểm mỗi câu KHÔNG cố định 0,25: GV chỉnh được theo phần khi tạo phiên/sửa phiên (vd đề 20 câu thang 10 đặt 0,5đ/câu); từ 10/12/2026 app tự ghi đè `points` của items theo `answer_key.questions` của phiên khi submit, agent cứ gửi points theo answer_key đọc được từ get_job. TUYỆT ĐỐI không tính score bằng cách cộng `points` của items (sự cố 01/12: PATCH chuẩn hoá cộng points → 24/42 bài phiên 12a1-3 bị ghi score_total=10 sai, đã sửa lại). Muốn tính lại điểm: score = tổng points của item is_correct (theo answer_key phiên) + tổng awarded essay_steps.
+  - `studentName` trong submit_result có thể KHÔNG tự cập nhật vào `cdtn_submissions.student_name` (bài vẫn giữ tên tạm "HS N"). Khi tổng kết mỗi phiên PHẢI kiểm student_name của mọi bài; bài nào còn "HS N" thì PATCH trực tiếp `cdtn_submissions` (REST, service key cdtn) theo tên đọc trên phiếu + GET kiểm lại.
 - Bài mới tải lên trong lúc job chấm lại đang chạy sẽ vào job chấm đủ
   riêng (không bị chấm thiếu phần).

@@ -256,13 +256,28 @@ export async function submitJobResult(
   // Job chỉ chấm lại tự luận thì KHÔNG đụng phần trắc nghiệm.
   if (mode !== "essay" && perQuestion?.items?.length) {
     let p2Mode: P2Mode | undefined;
+    let answerKey: AnswerKey | null = null;
     if (sessionId) {
       const { data: sess } = await db
         .from("cdtn_sessions")
         .select("answer_key")
         .eq("id", sessionId)
         .single();
-      p2Mode = (sess?.answer_key as AnswerKey | null)?.p2Mode;
+      answerKey = (sess?.answer_key as AnswerKey | null) ?? null;
+      p2Mode = answerKey?.p2Mode;
+    }
+    // Điểm mỗi câu lấy theo tiêu chí GV đã duyệt trong phiên (answer_key),
+    // KHÔNG tin points agent gửi — GV chỉnh điểm/câu (vd đề 20 câu thang 10
+    // đặt 0,5đ/câu) thì điểm chấm tự khớp, agent gửi 0,25 cũng không lệch.
+    if (answerKey?.questions?.length) {
+      const pointsByQ = new Map(answerKey.questions.map((q) => [`${q.part}:${q.q}`, q.points]));
+      perQuestion = {
+        ...perQuestion,
+        items: perQuestion.items.map((it) => {
+          const p = pointsByQ.get(`${it.part}:${it.q}`);
+          return typeof p === "number" && p >= 0 ? { ...it, points: p } : it;
+        }),
+      };
     }
     scoreMcq = computeMcqBreakdown(perQuestion.items, p2Mode).total;
     mcqRecomputed = true;
