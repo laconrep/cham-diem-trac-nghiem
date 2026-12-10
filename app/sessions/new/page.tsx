@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import type { AnswerKey, QuestionPart } from "@/lib/types";
 import { graduationTemplate } from "@/lib/answer-key";
 import BaremCopyPicker from "@/components/BaremCopyPicker";
+import BaremBulkAdjust from "@/components/BaremBulkAdjust";
 
 interface Warning {
   row: number;
@@ -532,6 +533,7 @@ export default function NewSessionPage() {
                 Tổng điểm tự luận: <b>{Number(essayTotal.toFixed(2))}đ</b> ({essaySteps.length} ý)
               </span>
             </div>
+            <BaremBulkAdjust steps={essaySteps} onApply={(steps) => setEssaySteps(steps)} />
           </div>
         )}
 

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { GradeResultRow, Submission, SubmissionStatus } from "@/lib/types";
 import { SUBMISSION_STATUS_CLASS, SUBMISSION_STATUS_LABEL, stageLabel } from "@/lib/types";
 import BaremCopyPicker from "@/components/BaremCopyPicker";
+import BaremBulkAdjust from "@/components/BaremBulkAdjust";
 
 interface ResultItem {
   submission: Submission;
@@ -643,6 +644,7 @@ export default function SessionWorkbench({
                 ({draftSteps.filter((s) => s.content.trim()).length} ý)
               </span>
             </div>
+            <BaremBulkAdjust steps={draftSteps} onApply={(steps) => setDraftSteps(steps)} />
             <div className="mt-3 flex gap-2">
               <button
                 type="button"
