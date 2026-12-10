@@ -120,17 +120,37 @@ export default function NewSessionPage() {
     });
   }
 
-  function applyPartPoints(part: "P1" | "P2" | "P3") {
+  // Panel sửa điểm hàng loạt cho một phần trắc nghiệm (nút ngay cạnh tiêu
+  // đề phần): đặt mỗi câu / cộng / trừ / nhân hệ số / chia đều giữ tổng phần.
+  const [bulkPart, setBulkPart] = useState<"P1" | "P2" | "P3" | null>(null);
+
+  function applyBulkPart(part: "P1" | "P2" | "P3", mode: "set" | "add" | "subtract" | "multiply" | "equal") {
     if (!answerKey) return;
+    const rows = answerKey.questions.filter((q) => q.part === part);
+    if (rows.length === 0) return;
     const v = parseFloat(partPoints[part].replace(",", "."));
-    if (!Number.isFinite(v) || v <= 0 || v > 10) {
-      setError(`Điểm mỗi câu ${part} phải lớn hơn 0 và không quá 10.`);
+    if (mode !== "equal" && (!Number.isFinite(v) || v <= 0)) {
+      setError(`Nhập số lớn hơn 0 cho phần ${part} (vd 0,5 hoặc 2).`);
       return;
     }
     setError("");
+    const round2 = (x: number) => Math.round(x * 100) / 100;
+    let next: number[];
+    if (mode === "set") next = rows.map(() => round2(Math.min(10, v)));
+    else if (mode === "add") next = rows.map((q) => round2(Math.min(10, (q.points || 0) + v)));
+    else if (mode === "subtract") next = rows.map((q) => round2(Math.max(0, (q.points || 0) - v)));
+    else if (mode === "multiply") next = rows.map((q) => round2(Math.min(10, (q.points || 0) * v)));
+    else {
+      const total = rows.reduce((a, q) => a + (q.points || 0), 0);
+      const share = round2(total / rows.length);
+      next = rows.map(() => share);
+      // Dồn lệch làm tròn vào câu cuối để tổng phần giữ nguyên.
+      next[next.length - 1] = round2(next[next.length - 1] + round2(total - next.reduce((a, b) => a + b, 0)));
+    }
+    let idx = 0;
     setAnswerKey({
       ...answerKey,
-      questions: answerKey.questions.map((q) => (q.part === part ? { ...q, points: Math.round(v * 100) / 100 } : q)),
+      questions: answerKey.questions.map((q) => (q.part === part ? { ...q, points: next[idx++] } : q)),
     });
   }
   const essayTotal = useMemo(
@@ -393,25 +413,55 @@ export default function NewSessionPage() {
                     {Number(g.rows.reduce((a, x) => a + (x.q.points || 0), 0).toFixed(2))}đ)
                   </span>
                   {(g.part === "P1" || g.part === "P2" || g.part === "P3") && (
-                    <span className="ml-auto flex items-center gap-1 text-xs text-slate-600">
-                      Điểm mỗi {g.part === "P2" ? "ý" : "câu"}:
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBulkPart((prev) => (prev === g.part ? null : (g.part as "P1" | "P2" | "P3")))
+                      }
+                      aria-expanded={bulkPart === g.part}
+                      className="rounded-lg border border-teal-700 px-3 py-1.5 text-sm font-semibold text-teal-800 hover:bg-teal-50"
+                    >
+                      ⚖ Sửa điểm hàng loạt
+                    </button>
+                  )}
+                </div>
+                {bulkPart === g.part && (g.part === "P1" || g.part === "P2" || g.part === "P3") && (
+                  <div className="mt-2 rounded-lg border border-teal-700/30 bg-teal-50/50 p-3">
+                    <p className="text-xs text-slate-600">
+                      Áp dụng cho cả {g.rows.length} {g.part === "P2" ? "ý" : "câu"} của phần này
+                      cùng lúc (tổng phần hiện tại{" "}
+                      {Number(g.rows.reduce((a, x) => a + (x.q.points || 0), 0).toFixed(2))}đ).
+                    </p>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
                       <input
                         type="text"
                         inputMode="decimal"
                         value={partPoints[g.part]}
                         onChange={(e) => setPartPoints((prev) => ({ ...prev, [g.part]: e.target.value }))}
-                        className="w-16 rounded border border-slate-300 px-2 py-1 text-center text-sm"
+                        aria-label="Số điểm/hệ số điều chỉnh"
+                        className="w-20 rounded-lg border border-slate-300 px-2 py-1.5 text-center text-sm"
                       />
-                      <button
-                        type="button"
-                        onClick={() => applyPartPoints(g.part as "P1" | "P2" | "P3")}
-                        className="rounded-lg border border-teal-700 px-2 py-1 font-semibold text-teal-800 hover:bg-teal-50"
-                      >
-                        Áp dụng cho cả phần
-                      </button>
-                    </span>
-                  )}
-                </div>
+                      {(
+                        [
+                          ["set", `Đặt mỗi ${g.part === "P2" ? "ý" : "câu"} = số này`],
+                          ["add", `Cộng mỗi ${g.part === "P2" ? "ý" : "câu"}`],
+                          ["subtract", `Trừ mỗi ${g.part === "P2" ? "ý" : "câu"}`],
+                          ["multiply", "Nhân hệ số"],
+                          ["equal", "Chia đều giữ tổng"],
+                        ] as const
+                      ).map(([mode, label]) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() => applyBulkPart(g.part as "P1" | "P2" | "P3", mode)}
+                          className="rounded-lg border border-teal-700 px-3 py-1.5 text-sm font-semibold text-teal-700 hover:bg-teal-50"
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <div className="mt-2 overflow-x-auto">
                   <table className="w-full border-collapse text-sm">
                     <thead>
