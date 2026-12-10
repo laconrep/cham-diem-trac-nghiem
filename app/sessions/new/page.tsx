@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import type { AnswerKey, QuestionPart } from "@/lib/types";
 import { graduationTemplate } from "@/lib/answer-key";
 import BaremCopyPicker from "@/components/BaremCopyPicker";
-import BaremBulkAdjust from "@/components/BaremBulkAdjust";
+import EssayBaremEditor from "@/components/EssayBaremEditor";
 
 interface Warning {
   row: number;
@@ -34,6 +34,11 @@ export default function NewSessionPage() {
   // hoặc lỗi — giữ bản tách máy).
   const [baremAiStatus, setBaremAiStatus] = useState<"idle" | "waiting" | "done" | "fallback">("idle");
   const essayRawRef = useRef("");
+  // Nút "Sao chép barem" ở đầu trang: mở khung chọn phiên nguồn ngay tại chỗ.
+  const [copyOpen, setCopyOpen] = useState(false);
+  // Barem đã sao chép từ phiên khác thì giữ nguyên khi tải file đáp án
+  // (không để barem trong file/AI tách ghi đè).
+  const copiedBaremRef = useRef(false);
   const baremPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   function stopBaremPoll() {
@@ -158,18 +163,6 @@ export default function NewSessionPage() {
     [essaySteps]
   );
 
-  function updateEssayStep(idx: number, patch: Partial<{ content: string; points: string }>) {
-    setEssaySteps((prev) => prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
-  }
-
-  function addEssayStep() {
-    setEssaySteps((prev) => [...prev, { content: "", points: "0.5" }]);
-  }
-
-  function removeEssayStep(idx: number) {
-    setEssaySteps((prev) => prev.filter((_, i) => i !== idx));
-  }
-
   const codes = useMemo(() => answerKey?.codes ?? [], [answerKey]);
 
   async function handleFile(file: File) {
@@ -190,16 +183,26 @@ export default function NewSessionPage() {
       // File tải lên: mặc định Đúng/Sai 0,25đ/ý (GV tick "mẫu bộ" nếu muốn thang Bộ).
       setP2BoMode(false);
       // Barem tự luận trong file Word (nếu có) tự tách thành từng ý + điểm bên dưới.
+      // Đã sao chép barem từ phiên khác trước đó thì giữ barem sao chép.
       const eb = (data.answerKey?.essayBarem ?? []) as { content: string; points: number }[];
-      setEssaySteps(eb.map((s) => ({ content: s.content, points: String(s.points) })));
-      // Có nguyên văn phần tự luận -> nhờ AI tách ý theo ý nghĩa qua MCP;
-      // trong lúc chờ vẫn hiện bản tách máy ở trên, AI xong sẽ thay vào.
-      const rawText = typeof data.essayRawText === "string" ? data.essayRawText.trim() : "";
-      if (rawText) {
-        void requestAiBarem(rawText, eb);
-      } else {
+      if (copiedBaremRef.current) {
         stopBaremPoll();
         setBaremAiStatus("idle");
+        setWarnings((prev) => [
+          ...prev,
+          { row: 0, message: "Giữ nguyên barem tự luận đã sao chép từ phiên khác (không lấy barem trong file Word)." },
+        ]);
+      } else {
+        setEssaySteps(eb.map((s) => ({ content: s.content, points: String(s.points) })));
+        // Có nguyên văn phần tự luận -> nhờ AI tách ý theo ý nghĩa qua MCP;
+        // trong lúc chờ vẫn hiện bản tách máy ở trên, AI xong sẽ thay vào.
+        const rawText = typeof data.essayRawText === "string" ? data.essayRawText.trim() : "";
+        if (rawText) {
+          void requestAiBarem(rawText, eb);
+        } else {
+          stopBaremPoll();
+          setBaremAiStatus("idle");
+        }
       }
       if ((data.answerKey?.questions?.length ?? 0) === 0) {
         setError("File Word không có câu hỏi nào đọc được. Kiểm tra lại bảng đáp án (cột = mã đề, dòng = câu hỏi).");
@@ -345,6 +348,14 @@ export default function NewSessionPage() {
             >
               Nạp mẫu đề thi tốt nghiệp
             </button>
+            <button
+              type="button"
+              onClick={() => setCopyOpen((v) => !v)}
+              aria-expanded={copyOpen}
+              className="rounded-lg border border-teal-700 px-3 py-1.5 text-sm font-semibold text-teal-800 hover:bg-teal-50"
+            >
+              📋 Sao chép barem
+            </button>
             {answerKey && (
               <button
                 type="button"
@@ -355,6 +366,16 @@ export default function NewSessionPage() {
               </button>
             )}
           </div>
+          {copyOpen && (
+            <BaremCopyPicker
+              onCopy={(steps) => {
+                copiedBaremRef.current = true;
+                stopBaremPoll();
+                setBaremAiStatus("idle");
+                setEssaySteps(steps);
+              }}
+            />
+          )}
           {loading && <p className="mt-2 text-sm text-slate-500">Đang đọc file Word…</p>}
           {error && <p className="mt-2 rounded bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
           {warnings.length > 0 && (
@@ -518,7 +539,12 @@ export default function NewSessionPage() {
 
             <h3 className="mt-6 text-sm font-bold text-teal-800">Barem tự luận (Phần IV) — không bắt buộc</h3>
             <p className="text-xs text-slate-500">Đã tự tách từ file Word thành từng ý + điểm — sửa trực tiếp tại đây, thêm hoặc xóa ý nếu cần. Điểm nhỏ nhất 0,25.</p>
-            <BaremCopyPicker onCopy={(steps) => setEssaySteps(steps)} />
+            <BaremCopyPicker
+              onCopy={(steps) => {
+                copiedBaremRef.current = true;
+                setEssaySteps(steps);
+              }}
+            />
             {baremAiStatus === "waiting" && (
               <p className="mt-1 text-xs font-medium text-amber-700">AI đang tách ý tự luận theo ý nghĩa… bản dưới đây là bản tách tạm, AI xong sẽ tự thay vào (tối đa 3 phút).</p>
             )}
@@ -542,48 +568,18 @@ export default function NewSessionPage() {
                 </button>
               </p>
             )}
-            <div className="mt-2 space-y-2">
-              {essaySteps.map((s, i) => (
-                <div key={i} className="flex items-start gap-2">
-                  <textarea
-                    value={s.content}
-                    onChange={(e) => updateEssayStep(i, { content: e.target.value })}
-                    rows={2}
-                    placeholder="Nội dung ý (vd: Viết đúng phương trình)"
-                    className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  />
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    value={s.points}
-                    onChange={(e) => updateEssayStep(i, { points: e.target.value })}
-                    title="Điểm của ý này"
-                    className="w-16 rounded-lg border border-slate-300 px-2 py-2 text-center text-sm"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => removeEssayStep(i)}
-                    title="Xóa ý này"
-                    className="rounded-lg border border-slate-300 px-2 py-2 text-sm text-slate-500 hover:bg-red-50 hover:text-red-600"
-                  >
-                    ✕
-                  </button>
-                </div>
-              ))}
-            </div>
-            <div className="mt-2 flex items-center gap-3">
-              <button
-                type="button"
-                onClick={addEssayStep}
-                className="rounded-lg border border-teal-700 px-3 py-1.5 text-sm font-semibold text-teal-700 hover:bg-teal-50"
-              >
-                + Thêm ý
-              </button>
-              <span className="text-xs text-slate-500">
-                Tổng điểm tự luận: <b>{Number(essayTotal.toFixed(2))}đ</b> ({essaySteps.length} ý)
-              </span>
-            </div>
-            <BaremBulkAdjust steps={essaySteps} onApply={(steps) => setEssaySteps(steps)} />
+            <EssayBaremEditor steps={essaySteps} onChange={setEssaySteps} />
+          </div>
+        )}
+
+        {!answerKey && essaySteps.length > 0 && (
+          <div className="rounded-lg border border-slate-200 bg-white p-4">
+            <h2 className="text-base font-bold">Barem tự luận đã sao chép (Phần IV)</h2>
+            <p className="mt-1 text-sm text-slate-600">
+              Kiểm tra và sửa từng ý tại đây. Tải file Word đáp án ở trên để hoàn tất phiên —
+              barem sao chép này được giữ nguyên, không bị ghi đè.
+            </p>
+            <EssayBaremEditor steps={essaySteps} onChange={setEssaySteps} />
           </div>
         )}
 
